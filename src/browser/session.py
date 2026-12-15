@@ -185,7 +185,13 @@ def shared_browser(*, headless: bool = True) -> Iterator[Browser]:
     pw = sync_playwright().start()
     browser = None
     try:
-        browser = pw.chromium.launch(headless=headless)
+        if headless:
+            browser = pw.chromium.launch(headless=True)
+        else:
+            # Headed scraping uses real Chrome: hiring.cafe's Cloudflare
+            # blocks headless Chromium outright (see jd_fetcher).
+            from scraper.jd_fetcher import launch_scraper_browser
+            browser = launch_scraper_browser(pw)
         # L7: name the event only — no URLs or state.
         logger.info("browser.shared.opened", headless=headless)
         yield browser
