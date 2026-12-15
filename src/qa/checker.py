@@ -26,7 +26,7 @@ log = structlog.get_logger()
 # is treated as a possible fabrication.
 
 # Role indices that are allowed to be edited
-_ALLOWED_ROLE_INDICES = frozenset({0, 1, 2, 3})
+_ALLOWED_ROLE_INDICES = frozenset({0, 1, 2, 3, 4})
 
 # Patterns that signal "robot resume" language (warnings, not errors)
 _ROBOT_PHRASES = [
@@ -217,7 +217,7 @@ def auto_fix(
 Fix ALL issues while maintaining content quality.
 
 HARD CONSTRAINTS:
-- Every role in "roles" MUST have "index" set to an integer: 0, 1, 2, or 3. Never null or missing.
+- Every role in "roles" MUST have "index" set to an integer: 0, 1, 2, 3, or 4. Never null or missing.
 - "skills" MUST be a list of exactly 9 strings.
 - "summary" MUST be under 350 characters.
 - A "copy check failed: RULE: 'text' in FIELD" issue means FIELD contains a banned

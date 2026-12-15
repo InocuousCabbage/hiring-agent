@@ -557,11 +557,11 @@ class TestQACheckerErrorMessages:
         idx_errors = [e for e in result["errors"] if "indices" in e.lower()]
         assert not idx_errors, f"Index 3 should be allowed but got: {idx_errors}"
 
-    def test_auto_fix_prompt_includes_index_3(self):
+    def test_auto_fix_prompt_includes_index_4(self):
         """The auto_fix prompt should mention index 3 as valid."""
         source = (ROOT / "src" / "qa" / "checker.py").read_text()
         # Find the auto_fix prompt text
-        assert "0, 1, 2, or 3" in source, "auto_fix prompt should mention indices 0-3"
+        assert "0, 1, 2, 3, or 4" in source, "auto_fix prompt should mention indices 0-4"
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

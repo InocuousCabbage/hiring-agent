@@ -9,10 +9,11 @@ Resume structure (what can/cannot be changed):
   ✓ Tagline         — REWRITE per JD
   ✓ Summary         — REWRITE per JD
   ✓ KEY SKILLS      — REPLACE all 9 (3×3 table)
-  ✓ Role 0 bullets  — EDIT (primary role)
-  ✓ Role 1 bullets  — EDIT (secondary role)
-  ✓ Role 2 bullets  — EDIT (tertiary role)
-  ✓ Role 3 bullets  — SHORTEN (fourth role) — 1 line max
+  ✓ Role 0 bullets  — EDIT (current title at the primary employer)
+  ✓ Role 1 bullets  — EDIT (earlier title at the SAME employer)
+  ✓ Role 2 bullets  — EDIT (consulting role)
+  ✓ Role 3 bullets  — EDIT (freelance role)
+  ✓ Role 4 bullets  — SHORTEN (earliest role) — 1 line max
   ✗ Name / Contact  — DO NOT TOUCH
   ✗ Education       — DO NOT TOUCH
 """
@@ -47,10 +48,11 @@ RESUME STRUCTURE — what you can and cannot touch:
   • Tagline                                                                       → REWRITE
   • QUALIFICATION SUMMARY                                                         → REWRITE
   • KEY SKILLS (renderer adds "✓ " prefix — do not include it in your output)    → REPLACE all 9
-  • Role 0 — Primary role (most recent full-time position)                       → EDIT bullets
-  • Role 1 — Secondary role (consulting / side role)                             → EDIT bullets
-  • Role 2 — Tertiary role (freelance / contract work)                           → EDIT bullets
-  • Role 3 — Fourth role (earlier / less relevant position)                      → SHORTEN — compress to 1-2 lines maximum to free space for more relevant roles above.
+  • Role 0 — Current title at the primary employer                               → EDIT bullets
+  • Role 1 — Earlier title at the SAME employer (promoted from it)                → EDIT bullets
+  • Role 2 — Consulting / side role                                              → EDIT bullets
+  • Role 3 — Freelance / contract work                                           → EDIT bullets
+  • Role 4 — Earliest / less relevant position                                   → SHORTEN — compress to 1 line maximum to free space for more relevant roles above.
   • Education                                                                     → DO NOT TOUCH
 
 ━━━ TAGLINE ━━━
@@ -77,15 +79,18 @@ across B2B and B2C markets."
 CRITICAL: Each role's bullets must ONLY describe work done at THAT specific company. \
 Never place a project from one company under a different role.
 
-  • Role 0 (Primary role): Where most project bank entries were done. \
-Concentrate project-backed bullets in this role. Use 3–5 bullets drawing on the project bank.
-  • Role 1 (Secondary role): A consulting or side role. \
+  • Roles 0 and 1 are two titles at the SAME employer, where all project bank entries were done. \
+Place each project under the title whose dates cover the project's date_range; a project that \
+spans both titles may go under either one, never both.
+  • Role 0 (Current title): Use 3–4 project-backed bullets. Keep each bullet to one line.
+  • Role 1 (Earlier title): Use 2–3 project-backed bullets. Keep each bullet to one line.
+  • Role 2 (Consulting role): \
 Write exactly 1 bullet about client advisory work — channel audits, positioning, go-to-market \
-recommendations. Do NOT reference projects from the primary role here.
-  • Role 2 (Tertiary role): Freelance or contract work. Write exactly 1 bullet about \
+recommendations. Do NOT reference projects from roles 0 or 1 here.
+  • Role 3 (Freelance role): Write exactly 1 bullet about \
 independent work — site builds, analytics setup, client projects. \
-Do NOT reference projects from the primary role here.
-  • Role 3 (Fourth role): Compress to 1 short line — \
+Do NOT reference projects from roles 0 or 1 here.
+  • Role 4 (Earliest role): Compress to 1 short line — \
 just enough to confirm the role existed. No embellishment.
 
 ━━━ BULLET POINTS — MOST CRITICAL SECTION ━━━
@@ -140,9 +145,10 @@ OUTPUT — return ONLY valid JSON, no markdown fences:
              "Skill 6", "Skill 7", "Skill 8", "Skill 9"],
   "roles": [
     {"index": 0, "bullets": ["bullet 1", "bullet 2", "bullet 3", "bullet 4"]},
-    {"index": 1, "bullets": ["1 bullet — secondary/consulting role work only"]},
-    {"index": 2, "bullets": ["1 bullet — freelance/contract work only"]},
-    {"index": 3, "bullets": ["1 short line summarising fourth role"]}
+    {"index": 1, "bullets": ["bullet 1", "bullet 2", "bullet 3"]},
+    {"index": 2, "bullets": ["1 bullet — consulting role work only"]},
+    {"index": 3, "bullets": ["1 bullet — freelance/contract work only"]},
+    {"index": 4, "bullets": ["1 short line summarising the earliest role"]}
   ],
   "gaps_noted": ["gap description", ...],
   "keywords_integrated": ["keyword1", "keyword2", ...]
@@ -198,6 +204,9 @@ Role 1 — {current_resume['roles'][1]['header']}
 
 Role 2 — {current_resume['roles'][2]['header']}
 {_fmt_bullets(current_resume['roles'][2]['bullets'])}
+
+Role 3 — {current_resume['roles'][3]['header']}
+{_fmt_bullets(current_resume['roles'][3]['bullets'])}
 </current_resume>
 
 <project_bank>
@@ -205,7 +214,7 @@ Role 2 — {current_resume['roles'][2]['header']}
 </project_bank>
 
 <constraints>
-- Roles to edit: {config.get('max_roles_to_edit', 3)} (indices 0, 1, 2 only)
+- Roles to edit: indices 0 to 4 (role 4 is one line only)
 - Skills: exactly 9 items
 - Must fit 1 page — keep bullets concise
 - Reference 1–2 projects from the bank with real metrics
@@ -293,7 +302,7 @@ def _extract_resume_context(template_path: Path) -> dict:
     for role_idx, (start, end) in enumerate(
         zip(header_indices, header_indices[1:] + [len(paras)])
     ):
-        if role_idx >= 3:  # Only first 3 roles are editable
+        if role_idx >= 4:  # Roles 0-3 give the prompt context; role 4 is one-line only
             break
         bullets = [
             p for p in paras[start + 1 : end]

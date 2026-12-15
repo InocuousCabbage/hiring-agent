@@ -10,14 +10,15 @@ Resume paragraph map (base_resume.docx — do not change without re-inspecting):
   [3]  Tagline          — run[0] is bold tagline text; run[1] is a trailing space
   [6]  Summary          — plain Times New Roman 10pt, 2+ runs
   [9]  (spacer before the skills table)
-  [12] Role 0 bullet 0  — Primary role (intro/first bullet)
+  [12] Role 0 bullet 0  — Current title (intro/first bullet)
   [13] (empty spacer — leave alone)
-  [14] Role 0 bullet 1
-  [15] Role 0 bullet 2
-  [16] Role 0 bullet 3
-  [17] Role 0 bullet 4
-  [20] Role 1 bullet 0  — Secondary role
-  [23] Role 2 bullet 0  — Tertiary role
+  [14-17] Role 0 bullets 1-4
+  [20] Role 1 bullet 0  — Earlier title at the same company (intro)
+  [21] (empty spacer — leave alone)
+  [22-24] Role 1 bullets 1-3
+  [27] Role 2 bullet 0  — Consulting role
+  [30] Role 3 bullet 0  — Freelance role
+  [33] Role 4 bullet 0  — Earliest role (1 line)
 
 Skills table (Table 0):  3 rows × 3 cols
   Each cell has 2 runs:
@@ -59,11 +60,15 @@ _SUMMARY_MAX_CHARS = 420   # ~3 full sentences; sentence-boundary truncation onl
 _BULLET_MAX_CHARS = 160
 
 # bullet paragraph indices per role (index → list of para indices)
+# Layout since 2026-12-15: the primary employer shows two titles (current
+# title, then the earlier title at the same company), each with its own
+# header, description and bullets.
 _ROLE_BULLET_IDXS: dict[int, list[int]] = {
-    0: [12, 14, 15, 16, 17],   # Primary role (para 13 is an empty spacer — skip)
-    1: [20],                    # Secondary role
-    2: [23],                    # Tertiary role
-    3: [26],                    # Fourth role (1-line summary only)
+    0: [12, 14, 15, 16, 17],   # Current title (para 13 is an empty spacer — skip)
+    1: [20, 22, 23, 24],       # Earlier title, same company (para 21 is a spacer)
+    2: [27],                    # Consulting role
+    3: [30],                    # Freelance role
+    4: [33],                    # Earliest role (1-line summary only)
 }
 
 # LibreOffice binary locations to try in order
