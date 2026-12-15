@@ -18,7 +18,7 @@ from typing import Iterator, Optional
 
 import httpx
 import structlog
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, unquote, urlparse
 from playwright.sync_api import Browser, sync_playwright, TimeoutError as PlaywrightTimeout
 
 from parser.email_parser import resolve_sendgrid_url
@@ -104,9 +104,19 @@ def _infer_ats_name(url: str | None) -> str | None:
     if not url:
         return None
     for domain, name in _ATS_DOMAIN_TO_NAME.items():
-        if domain in url:
+        if _host_matches(url, [domain]):
             return name
     return None
+
+
+def _host_matches(url: str, domains: list[str]) -> bool:
+    """True if the URL's HOST is one of ``domains`` or a subdomain of one.
+
+    A substring test let a Google sign-in link whose query string contained
+    "site:greenhouse.io" pass as a Greenhouse posting (seen 2026-12-15).
+    """
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == d or host.endswith("." + d) for d in domains if d)
 
 
 def _is_hiringcafe_job_url(url: str | None) -> bool:
@@ -131,6 +141,40 @@ def _is_hiringcafe_job_url(url: str | None) -> bool:
     return host in _HIRINGCAFE_HOSTS and parsed.path.startswith("/job/")
 
 
+# hiring.cafe's Cloudflare rules hard-block headless Chromium (HTTP 403
+# "Sorry, you have been blocked", verified 2026-12-15 for bundled Chromium
+# and for headless Chrome). A headed, real Chrome clears the challenge in a
+# few seconds. The cost is a visible Chrome window during each run.
+SCRAPER_LAUNCH_ARGS = ["--disable-blink-features=AutomationControlled"]
+
+
+def launch_scraper_browser(pw) -> Browser:
+    """Launch the browser used for JD scraping: headed system Chrome."""
+    return pw.chromium.launch(channel="chrome", headless=False, args=SCRAPER_LAUNCH_ARGS)
+
+
+_CHALLENGE_TITLES = ("just a moment", "attention required")
+
+
+def _wait_past_challenge(page, timeout_s: int = 20) -> bool:
+    """Poll until the page title is no longer a Cloudflare challenge/block.
+
+    Returns True once a real page title appears, False after ``timeout_s``.
+    The challenge navigates the page when it clears, so a title read can
+    raise mid-navigation; treat that as "still waiting".
+    """
+    for _ in range(max(1, timeout_s)):
+        try:
+            title = (page.title() or "").lower()
+        except Exception:
+            title = "just a moment"
+        if not any(t in title for t in _CHALLENGE_TITLES):
+            return True
+        time.sleep(1)
+    log.warning("jd_fetcher.cloudflare_challenge_not_cleared")
+    return False
+
+
 @contextmanager
 def _browser_or_launch(browser: Browser | None) -> Iterator[Browser]:
     """Yield a Browser: use ``browser`` if provided, else launch + tear down.
@@ -151,7 +195,7 @@ def _browser_or_launch(browser: Browser | None) -> Iterator[Browser]:
         yield browser
         return
     with sync_playwright() as p:
-        b = p.chromium.launch(headless=True)
+        b = launch_scraper_browser(p)
         try:
             yield b
         finally:
@@ -339,7 +383,7 @@ def _extract_urls_from_html(html: str, filter_domains: list[str] | None = None) 
         if url in seen:
             return
         if filter_domains:
-            if any(domain in url for domain in filter_domains):
+            if _host_matches(url, filter_domains):
                 seen.add(url)
                 urls.append(url)
         else:
@@ -386,7 +430,10 @@ def _web_search(query: str, label: str, browser: Browser | None = None) -> str |
         ) as client:
             resp = client.get(ddg_url)
 
-        if resp.status_code in (200, 202) and len(resp.text) > 500:
+        if "anomaly" in resp.text.lower() and "result__a" not in resp.text:
+            # DDG's bot check comes back as HTTP 202 with no results.
+            log.debug(f"jd_fetcher.ddg_{label}_blocked", status=resp.status_code)
+        elif resp.status_code in (200, 202) and len(resp.text) > 500:
             log.debug(f"jd_fetcher.ddg_{label}_ok", chars=len(resp.text), status=resp.status_code)
             return resp.text
 
@@ -488,8 +535,26 @@ def _search_for_jd_broad(job_title: str, company: str, browser: Browser | None =
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
 
+def _unwrap_awstrack(url: str) -> str | None:
+    """AWS SES click links carry the target URL-encoded in the path:
+    https://<id>.r.<region>.awstrack.me/L0/<encoded target>/1/<msg>/<sig>
+    Decode it locally instead of following the tracker."""
+    parsed = urlparse(url)
+    if not parsed.netloc.endswith("awstrack.me"):
+        return None
+    m = re.match(r"^/L0/(.+?)/\d+/", parsed.path)
+    if not m:
+        return None
+    target = unquote(m.group(1))
+    return target if target.startswith(("http://", "https://")) else None
+
+
 def _resolve_if_sendgrid(url: str, timeout: int) -> str | None:
-    """Follow SendGrid redirects; pass through if already a direct URL."""
+    """Follow SendGrid redirects, unwrap AWS SES links; pass through if
+    already a direct URL."""
+    unwrapped = _unwrap_awstrack(url)
+    if unwrapped:
+        return unwrapped
     if "sendgrid.net" in url:
         return resolve_sendgrid_url(url, timeout=timeout)
     return url
@@ -514,17 +579,13 @@ def _fetch_with_playwright(url: str, timeout: int, browser: Browser | None = Non
     """
     try:
         with _browser_or_launch(browser) as b:
-            context = b.new_context(
-                user_agent=HEADERS["User-Agent"],
-                viewport={"width": 1280, "height": 800},
-                locale="en-US",
-            )
+            # Bare context on purpose. Overriding user_agent, viewport or
+            # locale makes the real Chrome fingerprint inconsistent, and
+            # hiring.cafe's Cloudflare then never clears the challenge
+            # (each override tested 2026-12-15; a bare context passes).
+            context = b.new_context()
             try:
                 page = context.new_page()
-                page.set_extra_http_headers({
-                    "Accept": HEADERS["Accept"],
-                    "Accept-Language": HEADERS["Accept-Language"],
-                })
 
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=timeout * 1000)
@@ -544,6 +605,7 @@ def _fetch_with_playwright(url: str, timeout: int, browser: Browser | None = Non
                     page.wait_for_load_state("networkidle", timeout=5000)
                 except PlaywrightTimeout:
                     pass
+                _wait_past_challenge(page)
 
                 # M16: race all substantive-content selectors in ONE wait.
                 # Comma-separated CSS gives an OR — the first match releases

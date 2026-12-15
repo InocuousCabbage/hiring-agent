@@ -548,7 +548,7 @@ def run_pipeline(
     # guarantees teardown even on an unexpected exception inside the loop.
     from contextlib import ExitStack
     _browser_stack = ExitStack()
-    shared = _browser_stack.enter_context(shared_browser()) if jobs else None
+    shared = _browser_stack.enter_context(shared_browser(headless=False)) if jobs else None
     try:
         for i, job in enumerate(jobs):
             job_log = log.bind(job_index=i, title=job["title"], company=job["company"])
