@@ -499,3 +499,69 @@ def test_render_resume_finds_template_from_arbitrary_cwd(tmp_path, monkeypatch, 
 
 if __name__ == "__main__":
     main()
+
+
+# ── One-page fit ──────────────────────────────────────────────────────────────
+
+
+def _resume_with_bullets(bullet: str) -> dict:
+    return {
+        **SAMPLE_TAILORED_RESUME,
+        "summary": ("Marketing analyst who builds reporting and ad systems. " * 7)[:350].strip(),
+        "roles": [
+            {"index": 0, "bullets": [bullet] * 5},
+            {"index": 1, "bullets": [bullet] * 4},
+            {"index": 2, "bullets": [bullet]},
+            {"index": 3, "bullets": [bullet]},
+            {"index": 4, "bullets": [bullet]},
+        ],
+    }
+
+
+def _render_for_fit(tmp_path, bullet: str):
+    import pdf_gen.renderer as renderer_mod
+
+    if renderer_mod._find_libreoffice() is None:
+        pytest.skip("LibreOffice not installed")
+    return render_resume(
+        tailored_resume=_resume_with_bullets(bullet),
+        lane=SAMPLE_LANE,
+        job=SAMPLE_JOB,
+        date_str=date.today().isoformat(),
+        output_dir=tmp_path,
+    )
+
+
+@pytest.mark.skipif(_TEMPLATE_MISSING, reason=_TEMPLATE_SKIP_REASON)
+def test_long_resume_is_tightened_to_one_page(tmp_path):
+    """Every bullet at the 150-char limit the tailor is told to respect."""
+    from pypdf import PdfReader
+
+    bullet = ("Built reporting that ties ad spend to signed sales across the funnel " * 3)[:149] + "."
+    pdf_path, docx_path = _render_for_fit(tmp_path, bullet)
+
+    pages = PdfReader(str(pdf_path)).pages
+    assert len(pages) == 1
+    assert "EDUCATION" in pages[0].extract_text()
+    assert Document(str(docx_path)).sections[0].top_margin.inches < 1.0
+
+
+@pytest.mark.skipif(_TEMPLATE_MISSING, reason=_TEMPLATE_SKIP_REASON)
+def test_short_resume_keeps_template_margins(tmp_path):
+    _, docx_path = _render_for_fit(tmp_path, "Built reporting.")
+    template = Document(str(ROOT / SAMPLE_LANE["template"]))
+    assert Document(str(docx_path)).sections[0].top_margin == template.sections[0].top_margin
+
+
+def test_fit_stops_after_last_step_when_nothing_fits(tmp_path, monkeypatch):
+    """A resume that can never fit still returns, with its real page count."""
+    import pdf_gen.renderer as renderer_mod
+
+    docx_path = tmp_path / "r.docx"
+    Document().save(str(docx_path))
+    renders = []
+    monkeypatch.setattr(renderer_mod, "_docx_to_pdf", lambda *a: renders.append(a))
+    monkeypatch.setattr(renderer_mod, "_pdf_page_count", lambda _p: 2)
+
+    assert renderer_mod._fit_resume_to_one_page(docx_path, tmp_path / "r.pdf") == 2
+    assert len(renders) == len(renderer_mod._ONE_PAGE_STEPS)
