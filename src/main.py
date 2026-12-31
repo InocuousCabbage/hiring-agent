@@ -52,6 +52,7 @@ from qa.checker import run_qa, auto_fix
 from pdf_gen.renderer import render_resume, render_cover_letter
 from gmail.digest import compose_digest
 from contacts.hm_finder import find_hiring_manager
+from src.utils import seen_jobs
 
 log = structlog.get_logger()
 
@@ -639,6 +640,7 @@ def run_pipeline(
                     skipped.append({
                         **job,
                         "reason": f"Poor fit — confidence {confidence}/100 (threshold {min_confidence})",
+                        "skip_kind": seen_jobs.LOW_CONFIDENCE,
                     })
                     continue
     
@@ -1111,6 +1113,17 @@ def main() -> None:
 
     log.info("step.gmail_intake", status="found_alerts", count=len(alerts))
 
+    # Repeat-job record (utils/seen_jobs.py). Dry runs open it read-only so
+    # they skip known jobs but never create or change the file. run_seen
+    # carries jobs already handled earlier in THIS run across alerts.
+    record = seen_jobs.SeenJobs(
+        seen_jobs.record_path(config, ROOT),
+        forget_after_days=seen_jobs.forget_after_days(config),
+        read_only=bool(args.dry_run),
+        warn=lambda event, **kw: log.warning(event, **kw),
+    )
+    run_seen: dict = {}
+
     # Oldest first. Each alert is labelled only after its digest is sent; the
     # first failure stops the run so it and every later alert stay unlabelled
     # and are retried next run, in order.
@@ -1124,6 +1137,8 @@ def main() -> None:
             project_bank=project_bank,
             today=today,
             dry_run=args.dry_run,
+            record=record,
+            run_seen=run_seen,
         )
         total_processed += n_processed
         total_skipped += n_skipped
@@ -1139,12 +1154,19 @@ def main() -> None:
     )
 
 
-def _process_alert(*, gmail, alert, config, project_bank, today, dry_run) -> tuple[bool, int, int]:
+def _process_alert(
+    *, gmail, alert, config, project_bank, today, dry_run, record=None, run_seen=None,
+) -> tuple[bool, int, int]:
     """Run one alert end to end. Returns (ok, processed_count, skipped_count).
 
     ``ok`` is True when the alert is finished (digest sent and labelled, no
     jobs and labelled, or a dry run) and False when it must be retried, so
     the caller stops before touching later alerts.
+
+    Jobs already written (or skipped as a poor fit) earlier in this run or in
+    a recent run are not processed again; they are listed under Skipped in
+    this alert's digest with their link. ``record`` is written only after the
+    digest is sent and the alert labelled.
     """
     jobs = parse_alert_email(
         html_body=alert["html"],
@@ -1158,6 +1180,21 @@ def _process_alert(*, gmail, alert, config, project_bank, today, dry_run) -> tup
         if not dry_run:
             gmail.mark_processed(alert["id"], config["gmail"]["processed_label"])
         return True, 0, 0
+
+    if run_seen is None:
+        run_seen = {}
+    jobs, repeats = seen_jobs.split_repeats(jobs, record, run_seen)
+    if repeats:
+        log.info(
+            "step.skip_repeats",
+            count=len(repeats),
+            jobs=[f"{j['company']} | {j['title']}" for j in repeats],
+        )
+    if not jobs:
+        log.info("step.skip_repeats", status="all_jobs_already_handled")
+        if not dry_run:
+            gmail.mark_processed(alert["id"], config["gmail"]["processed_label"])
+        return True, 0, len(repeats)
 
     output_dir = ROOT / "output" / today
     try:
@@ -1173,6 +1210,10 @@ def _process_alert(*, gmail, alert, config, project_bank, today, dry_run) -> tup
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         sys.exit(1)
+
+    seen_jobs.remember_in_run(run_seen, processed=processed, skipped=skipped, today=today)
+    pipeline_skipped = skipped
+    skipped = skipped + repeats
 
     if dry_run:
         return True, len(processed), len(skipped)
@@ -1225,6 +1266,11 @@ def _process_alert(*, gmail, alert, config, project_bank, today, dry_run) -> tup
     except Exception as exc:
         log.error("step.send_digest", status="failed", error=str(exc))
         return False, len(processed), len(skipped)
+
+    # Digest sent and alert labelled: only now do these jobs count as done.
+    if record is not None:
+        n = record.record(processed=processed, skipped=pipeline_skipped, today=today)
+        log.info("step.record_seen_jobs", recorded=n)
     return True, len(processed), len(skipped)
 
 
