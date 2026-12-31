@@ -43,6 +43,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt
 from docx.text.paragraph import Paragraph
+from pypdf import PdfReader
 
 log = structlog.get_logger()
 
@@ -70,6 +71,18 @@ _ROLE_BULLET_IDXS: dict[int, list[int]] = {
     3: [30],                    # Freelance role
     4: [33],                    # Earliest role (1-line summary only)
 }
+
+# One-page fit: when a filled resume spills onto page 2, these layouts are tried
+# in order and the first that fits is kept. (top/bottom margin in inches, height
+# in points for blank spacer lines or None to leave them). Side margins stay put
+# because the header dates are tab-aligned to them.
+_ONE_PAGE_STEPS: list[tuple[float, Optional[int]]] = [
+    (0.75, None),
+    (0.6, None),
+    (0.5, None),
+    (0.5, 5),
+    (0.4, 3),
+]
 
 # LibreOffice binary locations to try in order
 _LO_CANDIDATES = [
@@ -118,6 +131,7 @@ def render_resume(
     _docx_to_pdf(docx_path, output_dir)
 
     if pdf_path.exists():
+        _fit_resume_to_one_page(docx_path, pdf_path)
         log.info("renderer.resume_documents", pdf=str(pdf_path), docx=str(docx_path))
         return pdf_path, docx_path
 
@@ -221,6 +235,46 @@ def _fill_resume_template(docx_path: Path, tailored: dict) -> None:
 
     doc.save(str(docx_path))
     log.info("renderer.resume_docx_saved", path=str(docx_path))
+
+
+def _fit_resume_to_one_page(docx_path: Path, pdf_path: Path) -> int:
+    """
+    Tighten the resume layout until the PDF is one page. Returns the page count.
+
+    Only whitespace changes (see _ONE_PAGE_STEPS); text and font sizes do not.
+    Both the DOCX and the PDF are rewritten, so they stay in step. A resume that
+    already fits is left untouched.
+    """
+    pages = _pdf_page_count(pdf_path)
+    for margin, spacer_pt in _ONE_PAGE_STEPS:
+        if pages <= 1:
+            return pages
+        doc = Document(str(docx_path))
+        for section in doc.sections:
+            section.top_margin = section.bottom_margin = Inches(margin)
+        if spacer_pt is not None:
+            for para in doc.paragraphs:
+                if _is_blank_spacer(para):
+                    para.paragraph_format.line_spacing = Pt(spacer_pt)
+        doc.save(str(docx_path))
+        _docx_to_pdf(docx_path, docx_path.parent)
+        pages = _pdf_page_count(pdf_path)
+        log.info("renderer.resume_tightened", margin=margin, spacer_pt=spacer_pt, pages=pages)
+
+    if pages > 1:
+        log.error("renderer.resume_over_one_page", pages=pages, pdf=str(pdf_path))
+    return pages
+
+
+def _pdf_page_count(pdf_path: Path) -> int:
+    return len(PdfReader(str(pdf_path)).pages)
+
+
+def _is_blank_spacer(para: Paragraph) -> bool:
+    """True for a paragraph with no text and no drawing or picture anchored in it."""
+    if para.text.strip():
+        return False
+    return not any(True for _ in para._p.iter(qn("w:drawing"), qn("w:pict")))
 
 
 # ── Cover letter document ─────────────────────────────────────────────────────
